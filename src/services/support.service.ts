@@ -40,6 +40,16 @@ export async function supportService(prompt: string) {
     });
   }
 
+  if (result.interruptions.length > 0) {
+    console.log("[APPROVAL] Refund approval required");
+
+    return {
+      status: "approval_required" as const,
+      action: "process_refund",
+      message: "This refund requires human approval.",
+    };
+  }
+
   if (typeof result.finalOutput !== "string" || !result.lastAgent) {
     throw new Error("Agent did not return a final answer");
   }
@@ -49,7 +59,7 @@ export async function supportService(prompt: string) {
   }
 
   return {
-    status: "completed",
+    status: "completed" as const,
     agent: result.lastAgent.name,
     answer: result.finalOutput,
   };

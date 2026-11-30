@@ -7,5 +7,10 @@ export const supportController: RequestHandler = async (req, res) => {
 
   const result = await supportService(prompt);
 
+  if (result.status === "approval_required") {
+    res.status(202).json(result);
+    return;
+  }
+
   res.status(200).json(result);
 };
