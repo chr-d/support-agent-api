@@ -1,0 +1,65 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum OrderStatus {
+  paid
+  refunded
+  unpaid
+}
+
+enum ApprovalStatus {
+  pending
+  processing
+  completed
+  failed
+}
+
+model Order {
+  id          String      @id
+  plan        String
+  amountCents Int
+  currency    String      @default("EUR")
+  status      OrderStatus
+  createdAt   DateTime    @default(now())
+
+  approvals Approval[]
+  refund    Refund?
+}
+
+model Approval {
+  id              String @id @default(uuid()) @db.Uuid
+  serializedState String @db.Text
+
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id])
+
+  amountCents Int
+  currency    String
+
+  status   ApprovalStatus @default(pending)
+  approved Boolean?
+
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime
+  reviewedAt DateTime?
+  finishedAt DateTime?
+
+  @@index([status, expiresAt])
+}
+
+model Refund {
+  orderId String @id
+  order   Order  @relation(fields: [orderId], references: [id])
+
+  amountCents Int
+  currency    String
+  createdAt   DateTime @default(now())
+}
