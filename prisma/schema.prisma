@@ -52,6 +52,9 @@ model Approval {
   reviewedAt DateTime?
   finishedAt DateTime?
 
+  reviewer   Reviewer? @relation(fields: [reviewerId], references: [id], onDelete: Restrict)
+  reviewerId String?   @db.Uuid
+
   @@index([status, expiresAt])
 }
 
@@ -62,4 +65,14 @@ model Refund {
   amountCents Int
   currency    String
   createdAt   DateTime @default(now())
+}
+
+model Reviewer {
+  id        String   @id @default(uuid()) @db.Uuid
+  email     String   @unique
+  name      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  approvals Approval[]
 }

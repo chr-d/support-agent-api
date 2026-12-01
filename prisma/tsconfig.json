@@ -5,5 +5,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["./**/*.ts", "../prisma.config.ts"]
+  "include": ["./**/*.ts", "../prisma.config.ts", "../scripts/**/*.ts"]
 }

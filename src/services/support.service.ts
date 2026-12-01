@@ -173,19 +173,28 @@ export async function supportService(prompt: string) {
   return response;
 }
 
-export async function approvalService(id: string, approved: boolean) {
+export async function approvalService(
+  id: string,
+  approved: boolean,
+  reviewerId: string,
+) {
   const startedAt = performance.now();
 
-  const pending = await claimApproval(id, approved);
+  const pending = await claimApproval(id, approved, reviewerId);
 
   if (!pending) {
-    console.warn(`[APPROVAL] Not found or unavailable: ${id}`);
+    console.warn("[APPROVAL] Not found or unavailable", {
+      approvalId: id,
+      reviewerId,
+    });
+
     return null;
   }
 
   console.log(`\n[APPROVAL] ${approved ? "Approved" : "Rejected"}`, {
     approvalId: id,
     orderId: pending.orderId,
+    reviewerId,
   });
 
   try {

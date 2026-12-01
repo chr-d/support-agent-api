@@ -9,12 +9,19 @@ export const approvalController: RequestHandler = async (req, res) => {
   const { id } = approvalParamsSchema.parse(req.params);
   const { approved } = approvalSchema.parse(req.body);
 
-  const result = await approvalService(id, approved);
+  const reviewerId: unknown = res.locals.reviewerId;
+
+  if (typeof reviewerId !== "string") {
+    throw new Error("Missing authenticated reviewer");
+  }
+
+  const result = await approvalService(id, approved, reviewerId);
 
   if (!result) {
     res.status(404).json({
       error: "Approval not found",
     });
+
     return;
   }
 

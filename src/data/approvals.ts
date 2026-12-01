@@ -15,7 +15,11 @@ export function saveApproval(approval: NewApproval) {
   });
 }
 
-export async function claimApproval(id: string, approved: boolean) {
+export async function claimApproval(
+  id: string,
+  approved: boolean,
+  reviewerId: string,
+) {
   const [approval] = await prisma.approval.updateManyAndReturn({
     where: {
       id,
@@ -27,6 +31,7 @@ export async function claimApproval(id: string, approved: boolean) {
     data: {
       status: "processing",
       approved,
+      reviewerId,
       reviewedAt: new Date(),
     },
   });
