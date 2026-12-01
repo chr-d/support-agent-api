@@ -1,6 +1,6 @@
 import { tool } from "@openai/agents";
 import { z } from "zod";
-import { orders } from "../data/orders.ts";
+import { refundOrder } from "../data/orders.ts";
 
 export const processRefund = tool({
   name: "process_refund",
@@ -17,34 +17,22 @@ export const processRefund = tool({
   execute: async ({ orderId }) => {
     console.log(`[TOOL] process_refund executed: ${orderId}`);
 
-    const order = orders.get(orderId);
+    const refund = await refundOrder(orderId);
 
-    if (!order) {
+    if (!refund) {
+      console.warn(`[REFUND] Order unavailable or ineligible: ${orderId}`);
+
       return {
         success: false,
-        message: "Order not found.",
+        message: "Order not found or not eligible for a refund.",
       };
     }
 
-    if (order.status !== "paid") {
-      return {
-        success: false,
-        message: "Order is not eligible for a refund.",
-      };
-    }
-
-    orders.set(orderId, {
-      ...order,
-      status: "refunded",
-    });
-
-    console.log(`[REFUND] Successfully refunded ${orderId}`);
+    console.log("[REFUND] Successfully processed", refund);
 
     return {
       success: true,
-      orderId,
-      amountCents: order.amountCents,
-      currency: order.currency,
+      ...refund,
       message: "Refund processed successfully.",
     };
   },

@@ -1,52 +1,40 @@
-export type OrderStatus = "paid" | "refunded" | "unpaid";
+import { prisma } from "../config/database.ts";
 
-export type Order = {
-  id: string;
-  plan: string;
-  amountCents: number;
-  currency: string;
-  status: OrderStatus;
-};
+export function getOrder(orderId: string) {
+  return prisma.order.findUnique({
+    where: {
+      id: orderId,
+    },
+  });
+}
 
-export const orders = new Map<string, Order>([
-  [
-    "Order-01",
-    {
-      id: "Order-01",
-      plan: "Pro",
-      amountCents: 999,
-      currency: "EUR",
-      status: "paid",
-    },
-  ],
-  [
-    "Order-02",
-    {
-      id: "Order-02",
-      plan: "Business",
-      amountCents: 2499,
-      currency: "EUR",
-      status: "paid",
-    },
-  ],
-  [
-    "Order-03",
-    {
-      id: "Order-03",
-      plan: "Basic",
-      amountCents: 499,
-      currency: "EUR",
-      status: "refunded",
-    },
-  ],
-  [
-    "Order-04",
-    {
-      id: "Order-04",
-      plan: "Pro",
-      amountCents: 999,
-      currency: "EUR",
-      status: "unpaid",
-    },
-  ],
-]);
+export async function refundOrder(orderId: string) {
+  return prisma.$transaction(async (tx) => {
+    const [order] = await tx.order.updateManyAndReturn({
+      where: {
+        id: orderId,
+        status: "paid",
+      },
+      data: {
+        status: "refunded",
+      },
+    });
+
+    if (!order) {
+      return null;
+    }
+
+    return tx.refund.create({
+      data: {
+        orderId: order.id,
+        amountCents: order.amountCents,
+        currency: order.currency,
+      },
+      select: {
+        orderId: true,
+        amountCents: true,
+        currency: true,
+      },
+    });
+  });
+}

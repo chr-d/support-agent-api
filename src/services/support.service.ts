@@ -1,16 +1,20 @@
-import { run } from "@openai/agents";
-import { randomUUID } from "node:crypto";
+import { run, RunState } from "@openai/agents";
 import { z } from "zod";
 import { triageAgent } from "../agents/triage.agent.ts";
-import { orders } from "../data/orders.ts";
+import { getOrder } from "../data/orders.ts";
+import {
+  saveApproval,
+  claimApproval,
+  finishApproval,
+} from "../data/approvals.ts";
 
-function startRun(prompt: string) {
-  return run(triageAgent, prompt, { maxTurns: 10 });
+function runSupportAgent(
+  input: string | RunState<unknown, typeof triageAgent>,
+) {
+  return run<typeof triageAgent, unknown>(triageAgent, input, { maxTurns: 10 });
 }
 
-type SupportRun = Awaited<ReturnType<typeof startRun>>;
-
-const pendingApprovals = new Map<string, SupportRun>();
+type SupportRun = Awaited<ReturnType<typeof runSupportAgent>>;
 
 function logRun(
   result: SupportRun,
@@ -40,7 +44,6 @@ function logRun(
     totalTokens: usage.totalTokens,
     phaseDurationMs: Math.round(performance.now() - startedAt),
     interruptions: result.interruptions.length,
-    pendingApprovals: pendingApprovals.size,
   });
 
   console.log("\n[MODEL RESPONSES]");
@@ -87,47 +90,59 @@ function logRun(
   }
 }
 
-function handleResult(result: SupportRun) {
+function getRefundArgs(interruption: SupportRun["interruptions"][number]) {
+  const args = z
+    .object({
+      orderId: z.string(),
+    })
+    .safeParse(JSON.parse(interruption.arguments ?? "{}"));
+
+  if (!args.success || interruption.name !== "process_refund") {
+    throw new Error("Invalid refund approval request");
+  }
+
+  return args.data;
+}
+
+async function handleResult(result: SupportRun) {
   const interruption = result.interruptions[0];
 
   if (interruption) {
-    const args = z
-      .object({
-        orderId: z.string(),
-      })
-      .safeParse(JSON.parse(interruption.arguments ?? "{}"));
-
-    if (!args.success || interruption.name !== "process_refund") {
-      throw new Error("Invalid refund approval request");
+    if (result.interruptions.length !== 1) {
+      throw new Error("Multiple approval requests are not supported");
     }
 
-    const order = orders.get(args.data.orderId);
+    const { orderId } = getRefundArgs(interruption);
+    const order = await getOrder(orderId);
 
-    if (!order) {
-      throw new Error("Order not found");
+    if (!order || order.status !== "paid") {
+      throw new Error("Order is not eligible for a refund");
     }
 
-    const approvalId = randomUUID();
-
-    pendingApprovals.set(approvalId, result);
+    const approval = await saveApproval({
+      orderId,
+      serializedState: result.state.toString(),
+      amountCents: order.amountCents,
+      currency: order.currency,
+    });
 
     const action = {
       tool: interruption.name,
       agent: interruption.agent.name,
-      orderId: order.id,
+      orderId,
       amountCents: order.amountCents,
       currency: order.currency,
     };
 
-    console.log("\n[APPROVAL] Created", {
-      approvalId,
+    console.log("\n[APPROVAL] Persisted", {
+      approvalId: approval.id,
       ...action,
-      pendingApprovals: pendingApprovals.size,
+      expiresAt: approval.expiresAt,
     });
 
     return {
       status: "approval_required" as const,
-      approvalId,
+      approvalId: approval.id,
       action,
     };
   }
@@ -150,8 +165,8 @@ function handleResult(result: SupportRun) {
 export async function supportService(prompt: string) {
   const startedAt = performance.now();
 
-  const result = await startRun(prompt);
-  const response = handleResult(result);
+  const result = await runSupportAgent(prompt);
+  const response = await handleResult(result);
 
   logRun(result, startedAt, "Initial run", prompt);
 
@@ -159,47 +174,80 @@ export async function supportService(prompt: string) {
 }
 
 export async function approvalService(id: string, approved: boolean) {
-  const pending = pendingApprovals.get(id);
-  const interruption = pending?.interruptions[0];
-
-  if (!pending || !interruption) {
-    console.warn(`[APPROVAL] Not found: ${id}`);
-    return null;
-  }
-
-  pendingApprovals.delete(id);
-
   const startedAt = performance.now();
-  const state = pending.state;
 
-  if (approved) {
-    state.approve(interruption);
-  } else {
-    state.reject(interruption, { alwaysReject: true });
+  const pending = await claimApproval(id, approved);
+
+  if (!pending) {
+    console.warn(`[APPROVAL] Not found or unavailable: ${id}`);
+    return null;
   }
 
   console.log(`\n[APPROVAL] ${approved ? "Approved" : "Rejected"}`, {
     approvalId: id,
-    tool: interruption.name,
-    agent: interruption.agent.name,
-    pendingApprovals: pendingApprovals.size,
+    orderId: pending.orderId,
   });
 
-  const previousResponseCount = pending.rawResponses.length;
+  try {
+    const state = await RunState.fromString(
+      triageAgent,
+      pending.serializedState,
+    );
 
-  const result = await run(triageAgent, state, {
-    maxTurns: 10,
-  });
+    const interruptions = state.getInterruptions();
+    const interruption = interruptions[0];
 
-  const response = handleResult(result);
+    if (!interruption || interruptions.length !== 1) {
+      throw new Error("Invalid stored interruption");
+    }
 
-  logRun(
-    result,
-    startedAt,
-    `Resumed run: ${id}`,
-    undefined,
-    previousResponseCount,
-  );
+    const { orderId } = getRefundArgs(interruption);
 
-  return response;
+    if (orderId !== pending.orderId) {
+      throw new Error("Stored approval does not match refund");
+    }
+
+    if (approved) {
+      const order = await getOrder(orderId);
+
+      if (
+        !order ||
+        order.amountCents !== pending.amountCents ||
+        order.currency !== pending.currency
+      ) {
+        throw new Error("Refund details have changed");
+      }
+
+      state.approve(interruption);
+    } else {
+      state.reject(interruption, {
+        alwaysReject: true,
+      });
+    }
+
+    console.log(`[APPROVAL] Resuming stored run: ${id}`);
+
+    const result = await runSupportAgent(state);
+
+    const response = await handleResult(result);
+
+    await finishApproval(id, "completed");
+
+    console.log(`[APPROVAL] Completed: ${id}`);
+
+    logRun(result, startedAt, `Resumed run: ${id}`);
+
+    return response;
+  } catch (error) {
+    console.error(`[APPROVAL] Resumption failed: ${id}`, error);
+
+    await finishApproval(id, "failed").catch((databaseError) => {
+      console.error(
+        "[DATABASE] Could not update approval status",
+        databaseError,
+      );
+    });
+
+    throw error;
+  }
 }

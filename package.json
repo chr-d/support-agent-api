@@ -4,9 +4,15 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch --conditions development --env-file=.env src/server.ts",
-    "typecheck": "tsc --noEmit",
-    "build": "tsc",
-    "start": "node --enable-source-maps --env-file=.env dist/server.js"
+    "typecheck": "tsc --noEmit && tsc --project prisma/tsconfig.json",
+    "build": "prisma generate && tsc",
+    "start": "node --enable-source-maps --env-file=.env dist/server.js",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "prisma db seed",
+    "db:studio": "prisma studio",
+    "db:reset": "prisma migrate reset && prisma db seed"
   },
   "dependencies": {
     "@openai/agents": "^0.22.0",
