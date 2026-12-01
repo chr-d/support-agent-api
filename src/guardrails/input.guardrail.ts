@@ -54,17 +54,34 @@ export const inputGuardrail: InputGuardrail = {
     const output = result.finalOutput;
     const blocked = output?.isRelevant !== true;
 
-    console.log(`[GUARDRAIL] ${blocked ? "BLOCKED" : "ALLOWED"}`);
+    console.log(
+      `[GUARDRAIL] ${blocked ? "BLOCKED" : "ALLOWED"}\nReason: ${output?.reason}`,
+    );
 
     if (process.env.NODE_ENV === "development") {
-      console.log("[GUARDRAIL]", output);
+      const usage = result.state.usage;
+
+      console.log("\n[GUARDRAIL SUMMARY]");
 
       console.table({
-        inputTokens: result.state.usage.inputTokens,
-        outputTokens: result.state.usage.outputTokens,
-        totalTokens: result.state.usage.totalTokens,
+        agent: guardrailAgent.name,
+        status: blocked ? "blocked" : "allowed",
+        isRelevant: output?.isRelevant,
+        requests: usage.requests,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        totalTokens: usage.totalTokens,
         durationMs: Math.round(performance.now() - startedAt),
       });
+
+      if (process.env.DEBUG_RAW_RESPONSES === "true") {
+        console.log("\n[GUARDRAIL RAW RESPONSES]");
+
+        console.dir(result.rawResponses, {
+          depth: null,
+          colors: true,
+        });
+      }
     }
 
     return {
