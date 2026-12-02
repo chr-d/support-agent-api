@@ -1,5 +1,6 @@
 import { prisma } from "../config/database.ts";
 type NewApproval = {
+  id: string;
   orderId: string;
   serializedState: string;
   amountCents: number;

@@ -54,12 +54,12 @@ export const inputGuardrail: InputGuardrail = {
     const output = result.finalOutput;
     const blocked = output?.isRelevant !== true;
 
-    console.log(
-      `[GUARDRAIL] ${blocked ? "BLOCKED" : "ALLOWED"}\nReason: ${output?.reason}`,
-    );
+    console.log(`[GUARDRAIL] ${blocked ? "BLOCKED" : "ALLOWED"}`);
 
     if (process.env.NODE_ENV === "development") {
       const usage = result.state.usage;
+
+      console.log(`Reason: ${output?.reason}`);
 
       console.log("\n[GUARDRAIL SUMMARY]");
 

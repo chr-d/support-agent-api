@@ -1,5 +1,11 @@
-import { run, RunState } from "@openai/agents";
+import {
+  OutputGuardrailTripwireTriggered,
+  run,
+  RunState,
+} from "@openai/agents";
 import { z } from "zod";
+import { randomUUID } from "node:crypto";
+import { getRunId } from "../schemas/run-context.schema.ts";
 import { triageAgent } from "../agents/triage.agent.ts";
 import { getOrder } from "../data/orders.ts";
 import {
@@ -11,6 +17,15 @@ import {
 function runSupportAgent(
   input: string | RunState<unknown, typeof triageAgent>,
 ) {
+  if (typeof input === "string") {
+    return run<typeof triageAgent, unknown>(triageAgent, input, {
+      maxTurns: 10,
+      context: {
+        runId: randomUUID(),
+      },
+    });
+  }
+
   return run<typeof triageAgent, unknown>(triageAgent, input, { maxTurns: 10 });
 }
 
@@ -120,6 +135,7 @@ async function handleResult(result: SupportRun) {
     }
 
     const approval = await saveApproval({
+      id: getRunId(result.runContext.context),
       orderId,
       serializedState: result.state.toString(),
       amountCents: order.amountCents,
@@ -238,6 +254,10 @@ export async function approvalService(
 
     const result = await runSupportAgent(state);
 
+    if (result.interruptions.length > 0) {
+      throw new Error("Additional refund requests are not supported");
+    }
+
     const response = await handleResult(result);
 
     await finishApproval(id, "completed");
@@ -248,7 +268,18 @@ export async function approvalService(
 
     return response;
   } catch (error) {
-    console.error(`[APPROVAL] Resumption failed: ${id}`, error);
+    if (error instanceof OutputGuardrailTripwireTriggered) {
+      console.warn("[APPROVAL] Output blocked", {
+        approvalId: id,
+        reviewerId,
+      });
+    } else {
+      console.error(
+        "[APPROVAL] Resumption failed",
+        { approvalId: id, reviewerId },
+        error,
+      );
+    }
 
     await finishApproval(id, "failed").catch((databaseError) => {
       console.error(

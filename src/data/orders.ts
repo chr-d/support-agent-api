@@ -8,12 +8,31 @@ export function getOrder(orderId: string) {
   });
 }
 
-export async function refundOrder(orderId: string) {
+export async function refundOrder(orderId: string, approvalId: string) {
   return prisma.$transaction(async (tx) => {
+    const approval = await tx.approval.findFirst({
+      where: {
+        id: approvalId,
+        orderId,
+        approved: true,
+        status: "processing",
+      },
+      select: {
+        amountCents: true,
+        currency: true,
+      },
+    });
+
+    if (!approval) {
+      return null;
+    }
+
     const [order] = await tx.order.updateManyAndReturn({
       where: {
         id: orderId,
         status: "paid",
+        amountCents: approval.amountCents,
+        currency: approval.currency,
       },
       data: {
         status: "refunded",
@@ -29,6 +48,7 @@ export async function refundOrder(orderId: string) {
         orderId: order.id,
         amountCents: order.amountCents,
         currency: order.currency,
+        approvalId,
       },
       select: {
         orderId: true,

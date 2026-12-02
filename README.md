@@ -1,6 +1,6 @@
 # CloudBox Customer Support API
 
-A small AI-powered customer support REST API for **CloudBox**, a fictional cloud storage subscription service. It uses the OpenAI Agents SDK to route customer questions, look up orders and request refunds that require human approval.
+A small AI-powered customer support REST API for **CloudBox**, a fictional cloud storage subscription service. It uses the OpenAI Agents SDK to route customer questions, look up orders and request refunds that require human approval. Input and output guardrails help keep requests in scope and manager responses grounded in trusted evidence.
 
 ## Tech stack
 
@@ -11,7 +11,7 @@ A small AI-powered customer support REST API for **CloudBox**, a fictional cloud
 
 ## Architecture
 
-An input guardrail checks whether the request belongs to CloudBox support. The triage agent then hands off to the appropriate specialist. For billing and refunds, the manager delegates work to other agents as tools and produces the final response.
+An input guardrail checks whether the request belongs to CloudBox support. The triage agent then hands off to the appropriate specialist. For billing and refunds, the manager delegates work to other agents as tools. A dedicated output guardrail agent checks the manager’s final response before it is returned to the customer.
 
 ```mermaid
 flowchart TD
@@ -23,20 +23,36 @@ flowchart TD
     T -->|Handoff| M[Manager Agent]
     P --> PI[get_product_info]
     S --> PL[get_plans]
+    PI --> Y[200 + agent and answer]
+    PL --> Y
     M -->|Agent as tool| O[Order Agent]
     M -->|Agent as tool| R[Refund Agent]
     O --> L[lookup_order]
-    R --> F[process_refund]
-    F -->|Approval required| H[Save paused run in PostgreSQL]
+    L -->|Order details| M
+    R -->|Before process_refund| H[Save paused run in PostgreSQL]
     H --> I[202 + approval ID]
     I --> J[Authenticated reviewer decision]
-    J -->|Approve or reject| K[Resume original run]
-    K --> N[Manager response]
+    J -->|Approve| K[Resume run and execute process_refund]
+    J -->|Reject| D[Resume run without executing refund]
+    K --> N[Manager final answer]
+    D --> N
+    M -->|No approval needed| N
+    N --> V[Manager output guardrail]
+    E[Database facts, refund policy and execution evidence] -.-> V
+    V -->|Allowed| Y
+    V -->|Blocked| B[500 Response withheld]
 ```
 
-PostgreSQL stores orders, refunds, pending agent runs and reviewer decisions. Only active reviewers can approve or reject refunds. Each approval can be claimed once, and each order can be successfully refunded only once.
+PostgreSQL stores orders, refunds, pending agent runs and reviewer decisions. Only active reviewers can approve or reject refunds. Each approval can be claimed once, and each order can be successfully refunded only once. New refunds are linked to the approval that authorized them.
 
-The application separates HTTP routes and controllers, services, agents and tools, and Prisma database queries.
+The application separates HTTP routes and controllers, services, agents and tools, guardrails, and Prisma database queries.
+
+### Guardrails
+
+- **Input guardrail:** blocks out-of-scope requests before specialist agents run.
+- **Manager output guardrail:** validates final order and refund claims against database facts, a shared refund policy and application-generated execution evidence. It distinguishes newly processed refunds from historical refunds and rejected requests, and checks for unsupported claims such as refund destinations or settlement times.
+
+Output validation runs after agent execution, including resumed approval runs. It is LLM-based and can occasionally misclassify responses. Refund authorization and duplicate-refund protection are enforced separately in code and the database.
 
 ## Getting started
 
@@ -131,7 +147,9 @@ curl -i "http://localhost:3000/ai/approvals/$APPROVAL_ID" \
   -d '{"approved":true}'
 ```
 
-Expected: `200 OK` and a completed refund. Use `{"approved":false}` instead to reject a fresh pending request. Reusing an approval ID returns `404`; missing or invalid tokens return `401`.
+Expected: `200 OK` with the manager’s validated response and a recorded simulated refund. Use `{"approved":false}` instead to reject a fresh pending request. Reusing an approval ID returns `404`; missing or invalid tokens return `401`, and unauthorized reviewers receive `403`.
+
+A blocked manager response returns `500` without exposing the rejected answer. **This does not undo a refund that has already been recorded.** Check the order and refund records before retrying.
 
 ## Useful commands
 

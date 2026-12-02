@@ -1,12 +1,13 @@
 import { tool } from "@openai/agents";
 import { z } from "zod";
 import { refundOrder } from "../data/orders.ts";
+import { getRunId } from "../schemas/run-context.schema.ts";
 
 export const processRefund = tool({
   name: "process_refund",
 
-  description:
-    "Process a full refund for an eligible CloudBox order. Requires human approval.",
+  description: `Record a full refund for an eligible CloudBox order. Requires human approval. 
+    Does not provide information about payment methods, settlement or receipt of funds.`,
 
   parameters: z.object({
     orderId: z.string().describe("The order ID to refund."),
@@ -14,21 +15,31 @@ export const processRefund = tool({
 
   needsApproval: true,
 
-  execute: async ({ orderId }) => {
-    console.log(`[TOOL] process_refund executed: ${orderId}`);
+  execute: async ({ orderId }, context) => {
+    const approvalId = getRunId(context?.context);
 
-    const refund = await refundOrder(orderId);
+    console.log("[TOOL] process_refund executed", {
+      orderId,
+      approvalId,
+    });
+
+    const refund = await refundOrder(orderId, approvalId);
 
     if (!refund) {
-      console.warn(`[REFUND] Order unavailable or ineligible: ${orderId}`);
+      console.warn(
+        `[REFUND] Order unavailable, unauthorized or ineligible: ${orderId}`,
+      );
 
       return {
         success: false,
-        message: "Order not found or not eligible for a refund.",
+        message: "Refund could not be processed.",
       };
     }
 
-    console.log("[REFUND] Successfully processed", refund);
+    console.log("[REFUND] Successfully processed", {
+      ...refund,
+      approvalId,
+    });
 
     return {
       success: true,
